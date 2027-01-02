@@ -13,8 +13,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,12 +77,15 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,12 +94,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -121,6 +133,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Playback settings on a phone or tablet. The first page is a board of tiles that says how
@@ -609,6 +622,7 @@ private const val SPEED_MAX_HUNDREDTHS = 200
 private const val SPEED_NORMAL_HUNDREDTHS = 100
 private const val SPEED_COARSE_STEP = 10
 private const val SPEED_FINE_STEP = 1
+private const val SPEED_REPEAT_INTERVAL_MS = 90L
 
 @Composable
 private fun SpeedPage(model: PlayerSettingsModel, actions: PlayerSettingsActions) = ScrollingPage {
@@ -616,13 +630,16 @@ private fun SpeedPage(model: PlayerSettingsModel, actions: PlayerSettingsActions
     val fade = ExpressiveMotion.finiteEffectsSpec()
     val currentHundredths = (model.currentSpeed * 100f).roundToInt()
         .coerceIn(SPEED_MIN_HUNDREDTHS, SPEED_MAX_HUNDREDTHS)
+    val latestHundredths by rememberUpdatedState(currentHundredths)
+    val latestActions by rememberUpdatedState(actions)
     val speed = currentHundredths / 100f
 
-    fun setHundredths(value: Int, haptic: HapticFeedbackType = HapticFeedbackType.SegmentTick) {
+    fun setHundredths(value: Int, haptic: HapticFeedbackType = HapticFeedbackType.SegmentTick): Boolean {
         val target = value.coerceIn(SPEED_MIN_HUNDREDTHS, SPEED_MAX_HUNDREDTHS)
-        if (target == currentHundredths) return
+        if (target == latestHundredths) return false
         haptics.performHapticFeedback(haptic)
-        actions.onSpeedSelected(target / 100f)
+        latestActions.onSpeedSelected(target / 100f)
+        return true
     }
 
     val spoken = "${formatSpeed(speed)}×"
@@ -655,8 +672,19 @@ private fun SpeedPage(model: PlayerSettingsModel, actions: PlayerSettingsActions
                 enabled = currentHundredths > SPEED_MIN_HUNDREDTHS,
                 contentDescription = stringResource(R.string.set_less),
                 longClickLabel = stringResource(R.string.set_less_fine),
-                onClick = { setHundredths(currentHundredths - SPEED_COARSE_STEP) },
-                onLongClick = { setHundredths(currentHundredths - SPEED_FINE_STEP, HapticFeedbackType.LongPress) }
+                onClick = { setHundredths(latestHundredths - SPEED_COARSE_STEP) },
+                onRepeatStart = { latestHundredths },
+                onRepeatStep = { from, first ->
+                    val target = (from - SPEED_FINE_STEP).coerceIn(SPEED_MIN_HUNDREDTHS, SPEED_MAX_HUNDREDTHS)
+                    if (target == from) null
+                    else {
+                        haptics.performHapticFeedback(
+                            if (first) HapticFeedbackType.LongPress else HapticFeedbackType.SegmentTick
+                        )
+                        latestActions.onSpeedSelected(target / 100f)
+                        target
+                    }
+                }
             )
             Slider(
                 value = currentHundredths.toFloat(),
@@ -669,8 +697,19 @@ private fun SpeedPage(model: PlayerSettingsModel, actions: PlayerSettingsActions
                 enabled = currentHundredths < SPEED_MAX_HUNDREDTHS,
                 contentDescription = stringResource(R.string.set_more),
                 longClickLabel = stringResource(R.string.set_more_fine),
-                onClick = { setHundredths(currentHundredths + SPEED_COARSE_STEP) },
-                onLongClick = { setHundredths(currentHundredths + SPEED_FINE_STEP, HapticFeedbackType.LongPress) }
+                onClick = { setHundredths(latestHundredths + SPEED_COARSE_STEP) },
+                onRepeatStart = { latestHundredths },
+                onRepeatStep = { from, first ->
+                    val target = (from + SPEED_FINE_STEP).coerceIn(SPEED_MIN_HUNDREDTHS, SPEED_MAX_HUNDREDTHS)
+                    if (target == from) null
+                    else {
+                        haptics.performHapticFeedback(
+                            if (first) HapticFeedbackType.LongPress else HapticFeedbackType.SegmentTick
+                        )
+                        latestActions.onSpeedSelected(target / 100f)
+                        target
+                    }
+                }
             )
         }
         Text(
@@ -698,12 +737,19 @@ private fun SpeedStepButton(
     contentDescription: String,
     longClickLabel: String,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onRepeatStart: () -> Int,
+    onRepeatStep: (from: Int, first: Boolean) -> Int?
 ) {
     val container = if (enabled) MaterialTheme.colorScheme.secondaryContainer
     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
     val content = if (enabled) MaterialTheme.colorScheme.onSecondaryContainer
     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val interactionSource = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnRepeatStart by rememberUpdatedState(onRepeatStart)
+    val latestOnRepeatStep by rememberUpdatedState(onRepeatStep)
+
     Surface(
         shape = CircleShape,
         color = container,
@@ -711,13 +757,68 @@ private fun SpeedStepButton(
         modifier = Modifier
             .size(56.dp)
             .clip(CircleShape)
-            .combinedClickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = longClickLabel
-            )
+            .indication(interactionSource, ripple())
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                if (enabled) {
+                    onClick(label = contentDescription) {
+                        latestOnClick()
+                        true
+                    }
+                    onLongClick(label = longClickLabel) {
+                        latestOnRepeatStep(latestOnRepeatStart(), true) != null
+                    }
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val press = PressInteraction.Press(down.position)
+                    interactionSource.tryEmit(press)
+                    var interactionEnded = false
+                    val releasedEarly = try {
+                        val up = withTimeout(viewConfiguration.longPressTimeoutMillis) {
+                            waitForUpOrCancellation()
+                        }
+                        interactionEnded = true
+                        if (up != null) {
+                            interactionSource.tryEmit(PressInteraction.Release(press))
+                            latestOnClick()
+                        } else {
+                            interactionSource.tryEmit(PressInteraction.Cancel(press))
+                        }
+                        true
+                    } catch (_: PointerEventTimeoutCancellationException) {
+                        false
+                    }
+                    if (!releasedEarly) {
+                        val repeatJob = scope.launch {
+                            var current = latestOnRepeatStart()
+                            var first = true
+                            while (true) {
+                                val next = latestOnRepeatStep(current, first) ?: break
+                                current = next
+                                first = false
+                                delay(SPEED_REPEAT_INTERVAL_MS)
+                            }
+                        }
+                        try {
+                            val up = waitForUpOrCancellation()
+                            interactionEnded = true
+                            interactionSource.tryEmit(
+                                if (up != null) PressInteraction.Release(press)
+                                else PressInteraction.Cancel(press)
+                            )
+                        } finally {
+                            repeatJob.cancel()
+                            if (!interactionEnded) {
+                                interactionSource.tryEmit(PressInteraction.Cancel(press))
+                            }
+                        }
+                    }
+                }
+            }
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = contentDescription)
