@@ -1492,8 +1492,14 @@ internal fun SelectableRow(
 
 // endregion
 
-internal fun formatSpeed(speed: Float): String =
-    if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0')
+internal fun formatSpeed(speed: Float): String {
+    val hundredths = (speed * 100f).roundToInt()
+    return when {
+        hundredths % 100 == 0 -> (hundredths / 100).toString()
+        hundredths % 10 == 0 -> "${hundredths / 100}.${(hundredths % 100) / 10}"
+        else -> "%d.%02d".format(Locale.US, hundredths / 100, hundredths % 100)
+    }
+}
 
 @Composable
 private fun formatSpeedLabel(speed: Float): String =

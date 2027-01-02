@@ -905,9 +905,12 @@
     <!-- Settings inside the player, on phones and tablets -->
     <string name="set_less">Less</string>
     <string name="set_more">More</string>
+    <string name="set_less_fine">Decrease by 0.01×</string>
+    <string name="set_more_fine">Increase by 0.01×</string>
     <string name="set_back_to_normal">Back to normal</string>
     <string name="set_speed_normal">The way it was made</string>
     <string name="set_speed_hour">An hour takes %1$d minutes</string>
+    <string name="set_speed_step_hint">Tap for ±0.1× · Hold for ±0.01×</string>
     <string name="set_quality_4k">As sharp as it gets</string>
     <string name="set_quality_qhd">Extra sharp</string>
     <string name="set_quality_fhd">Very sharp</string>

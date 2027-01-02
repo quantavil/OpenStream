@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -603,17 +604,125 @@ private fun <T> Dial(
 
 // endregion
 
+private const val SPEED_MIN_HUNDREDTHS = 25
+private const val SPEED_MAX_HUNDREDTHS = 200
+private const val SPEED_NORMAL_HUNDREDTHS = 100
+private const val SPEED_COARSE_STEP = 10
+private const val SPEED_FINE_STEP = 1
+
 @Composable
 private fun SpeedPage(model: PlayerSettingsModel, actions: PlayerSettingsActions) = ScrollingPage {
-    val speed = model.currentSpeed
-    Dial(
-        stops = SPEED_OPTIONS,
-        current = SPEED_OPTIONS.indices.minBy { abs(SPEED_OPTIONS[it] - speed) },
-        normal = SPEED_OPTIONS.indexOf(1f),
-        label = { "${formatSpeed(it)}×" },
-        caption = if (speed == 1f) stringResource(R.string.set_speed_normal) else stringResource(R.string.set_speed_hour, (60f / speed).roundToInt()),
-        onPick = actions.onSpeedSelected
-    )
+    val haptics = LocalHapticFeedback.current
+    val fade = ExpressiveMotion.finiteEffectsSpec()
+    val currentHundredths = (model.currentSpeed * 100f).roundToInt()
+        .coerceIn(SPEED_MIN_HUNDREDTHS, SPEED_MAX_HUNDREDTHS)
+    val speed = currentHundredths / 100f
+
+    fun setHundredths(value: Int, haptic: HapticFeedbackType = HapticFeedbackType.SegmentTick) {
+        val target = value.coerceIn(SPEED_MIN_HUNDREDTHS, SPEED_MAX_HUNDREDTHS)
+        if (target == currentHundredths) return
+        haptics.performHapticFeedback(haptic)
+        actions.onSpeedSelected(target / 100f)
+    }
+
+    val spoken = "${formatSpeed(speed)}×"
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        AnimatedContent(
+            targetState = currentHundredths,
+            transitionSpec = { (fadeIn(fade) + scaleIn(fade, initialScale = 0.8f)) togetherWith fadeOut(fade) },
+            label = "Speed"
+        ) { shown ->
+            Text(
+                "${formatSpeed(shown / 100f)}×",
+                style = MaterialTheme.typography.displayLarge,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+        }
+        Text(
+            if (currentHundredths == SPEED_NORMAL_HUNDREDTHS) stringResource(R.string.set_speed_normal)
+            else stringResource(R.string.set_speed_hour, (60f / speed).roundToInt()),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
+            SpeedStepButton(
+                icon = Icons.Default.Remove,
+                enabled = currentHundredths > SPEED_MIN_HUNDREDTHS,
+                contentDescription = stringResource(R.string.set_less),
+                longClickLabel = stringResource(R.string.set_less_fine),
+                onClick = { setHundredths(currentHundredths - SPEED_COARSE_STEP) },
+                onLongClick = { setHundredths(currentHundredths - SPEED_FINE_STEP, HapticFeedbackType.LongPress) }
+            )
+            Slider(
+                value = currentHundredths.toFloat(),
+                onValueChange = { setHundredths((it / 5f).roundToInt() * 5) },
+                valueRange = SPEED_MIN_HUNDREDTHS.toFloat()..SPEED_MAX_HUNDREDTHS.toFloat(),
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp).semantics { stateDescription = spoken }
+            )
+            SpeedStepButton(
+                icon = Icons.Default.Add,
+                enabled = currentHundredths < SPEED_MAX_HUNDREDTHS,
+                contentDescription = stringResource(R.string.set_more),
+                longClickLabel = stringResource(R.string.set_more_fine),
+                onClick = { setHundredths(currentHundredths + SPEED_COARSE_STEP) },
+                onLongClick = { setHundredths(currentHundredths + SPEED_FINE_STEP, HapticFeedbackType.LongPress) }
+            )
+        }
+        Text(
+            stringResource(R.string.set_speed_step_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        FilledTonalButton(
+            onClick = { setHundredths(SPEED_NORMAL_HUNDREDTHS) },
+            enabled = currentHundredths != SPEED_NORMAL_HUNDREDTHS,
+            shapes = ButtonDefaults.shapes(),
+            modifier = Modifier.padding(top = 12.dp).heightIn(min = 48.dp)
+        ) {
+            Text(stringResource(R.string.set_back_to_normal))
+        }
+    }
+}
+
+@Composable
+private fun SpeedStepButton(
+    icon: ImageVector,
+    enabled: Boolean,
+    contentDescription: String,
+    longClickLabel: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val container = if (enabled) MaterialTheme.colorScheme.secondaryContainer
+    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    val content = if (enabled) MaterialTheme.colorScheme.onSecondaryContainer
+    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    Surface(
+        shape = CircleShape,
+        color = container,
+        contentColor = content,
+        modifier = Modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = longClickLabel
+            )
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription)
+        }
+    }
 }
 
 @Composable
